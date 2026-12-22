@@ -1,0 +1,23 @@
+# Dependencies & build
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Python & FastAPI backend
+backend/.venv/
+backend/.pytest_cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*$py.class
+backend/uploads/*
+!backend/uploads/.gitkeep

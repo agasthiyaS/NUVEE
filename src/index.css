@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-display: 'Striper', sans-serif;
+    --font-body: 'Stardom', serif;
+    --background: 350 100% 9.4%;
+    --foreground: 39 67% 89%;
+    --card: 358 60% 19%;
+    --card-foreground: 39 67% 89%;
+    --primary: 39 67% 89%;
+    --primary-foreground: 350 100% 9.4%;
+    --secondary: 358 60% 19%;
+    --secondary-foreground: 39 67% 89%;
+    --muted: 352 48% 18%;
+    --muted-foreground: 39 36% 74%;
+    --accent: 358 60% 23%;
+    --accent-foreground: 39 67% 89%;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 39 67% 89%;
+    --border: 39 35% 89% / 0.18;
+    --input: 39 35% 89% / 0.24;
+    --ring: 39 67% 89%;
+    --radius: 0.125rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    font-family: var(--font-body);
+    @apply bg-cherry text-cream font-sans antialiased;
+  }
+
+  h1, h2, h3, h4, .font-editorial {
+    font-family: var(--font-display);
+    @apply font-serif tracking-tight font-normal;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1A0004;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(245, 232, 208, 0.25);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 232, 208, 0.45);
+}
