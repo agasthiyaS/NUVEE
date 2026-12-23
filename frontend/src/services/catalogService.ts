@@ -1,7 +1,5 @@
-import { apiRequest } from '@/services/apiClient';
+import { API_BASE_URL, apiRequest, resolveAssetUrl } from '@/services/apiClient';
 import { AudienceSegment, CategoryItem, Offer, Product } from '@/types';
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1';
 
 interface ApiProductVariant {
   id: string;
@@ -100,15 +98,15 @@ export function mapApiProduct(p: ApiProduct): Product {
     materials: p.materials,
     price: p.price,
     discountPercent: p.discount_percent,
-    images: p.images,
+    images: p.images.map(resolveAssetUrl),
     colors: p.colors.map((c) => ({
       id: c.id,
       name: c.name,
       hex: c.hex,
-      images: c.images,
+      images: c.images.map(resolveAssetUrl),
       imageItems: (c.image_items ?? []).map((img) => ({
         id: img.id,
-        url: img.url,
+        url: resolveAssetUrl(img.url),
         viewType: img.view_type,
         sortOrder: img.sort_order,
       })),

@@ -2,7 +2,23 @@
  * API Client Layer — Connects NUVEE frontend to the FastAPI backend.
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1';
+const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+export const API_BASE_URL = (rawApiBaseUrl || 'http://localhost:8000/api/v1').replace(/\/+$/, '');
+
+const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1$/, '');
+
+/**
+ * Resolves backend-served `/uploads/...` URLs against the configured API origin
+ * in production (Vercel -> Render), while leaving static `/images/...` assets
+ * and absolute URLs untouched.
+ */
+export function resolveAssetUrl(url: string): string {
+  if (!url) return url;
+  if (url.startsWith('/uploads/')) {
+    return `${API_ORIGIN}${url}`;
+  }
+  return url;
+}
 
 export interface ApiRequestOptions extends RequestInit {
   token?: string | null;
@@ -25,9 +41,7 @@ export async function apiRequest<T>(
       },
     });
   } catch {
-    throw new Error(
-      'Unable to reach the NUVEE server. Ensure the FastAPI backend is running on port 8000.'
-    );
+    throw new Error('Unable to reach the NUVEE server. Please try again in a moment.');
   }
 
   if (!response.ok) {

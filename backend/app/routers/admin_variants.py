@@ -1,11 +1,9 @@
-import pathlib
 import uuid
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import require_admin
 from app.models.catalog import Product, ProductColor, ProductImage, ProductVariant
@@ -19,6 +17,12 @@ from app.schemas.catalog import (
     VariantStockUpdateRequest,
 )
 from app.services.catalog_serializer import product_load_options, serialize_product
+from app.services.storage_service import (
+    StorageError,
+    build_object_path,
+    delete_image,
+    upload_image,
+)
 
 router = APIRouter(prefix='/api/v1/admin', tags=['Admin Variants & Images'])
 
@@ -148,6 +152,19 @@ def delete_product_color(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Colour variant not found.')
 
     product_id = color.product_id
+    color_image_urls = [
+        img.url
+        for img in db.scalars(select(ProductImage).where(ProductImage.color_id == color_id)).all()
+    ]
+    for url in color_image_urls:
+        try:
+            delete_image(url)
+        except StorageError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=str(exc),
+            ) from exc
+
     db.delete(color)
     db.commit()
     return _get_serialized_product(db, product_id)
@@ -236,17 +253,8 @@ async def upload_color_images(
     if not files:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='No image files provided.')
 
-    settings = get_settings()
-    upload_root = pathlib.Path(settings.upload_dir) / 'products' / str(color.product_id) / str(color.id)
-    upload_root.mkdir(parents=True, exist_ok=True)
-
-    current_max_order = db.scalar(
-        select(func.coalesce(func.max(ProductImage.sort_order), -1)).where(
-            ProductImage.color_id == color_id
-        )
-    )
-    next_order = int(current_max_order) + 1
-
+    # Validate all files before uploading any bytes to storage
+    validated_uploads: list[tuple[bytes, str, str]] = []
     for upload in files:
         content_type = (upload.content_type or '').lower()
         if content_type not in ALLOWED_IMAGE_TYPES:
@@ -265,24 +273,44 @@ async def upload_color_images(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail='File content is not a valid JPEG, PNG, or WEBP image.',
             )
+        validated_uploads.append((data, content_type, ALLOWED_IMAGE_TYPES[content_type]))
 
-        ext = ALLOWED_IMAGE_TYPES[content_type]
-        filename = f'{uuid.uuid4().hex}{ext}'
-        dest_path = upload_root / filename
-        dest_path.write_bytes(data)
-
-        public_url = f'/uploads/products/{color.product_id}/{color.id}/{filename}'
-        db.add(
-            ProductImage(
-                color_id=color_id,
-                url=public_url,
-                view_type=view_type.strip() or 'side',
-                sort_order=next_order,
-            )
+    current_max_order = db.scalar(
+        select(func.coalesce(func.max(ProductImage.sort_order), -1)).where(
+            ProductImage.color_id == color_id
         )
-        next_order += 1
+    )
+    next_order = int(current_max_order) + 1
 
-    db.commit()
+    uploaded_urls: list[str] = []
+    try:
+        for data, content_type, ext in validated_uploads:
+            filename = f'{uuid.uuid4().hex}{ext}'
+            object_path = build_object_path(color.product_id, color.id, filename)
+            public_url = upload_image(data, object_path, content_type)
+            uploaded_urls.append(public_url)
+            db.add(
+                ProductImage(
+                    color_id=color_id,
+                    url=public_url,
+                    view_type=view_type.strip() or 'side',
+                    sort_order=next_order,
+                )
+            )
+            next_order += 1
+        db.commit()
+    except StorageError as exc:
+        db.rollback()
+        for url in uploaded_urls:
+            try:
+                delete_image(url)
+            except StorageError:
+                pass
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
     return _get_serialized_product(db, color.product_id)
 
 
@@ -330,13 +358,14 @@ def delete_color_image(
     color = db.scalar(select(ProductColor).where(ProductColor.id == img.color_id))
     product_id = color.product_id if color else None
 
-    # Safely remove uploaded file if it lives inside backend/uploads
-    if img.url.startswith('/uploads/'):
-        settings = get_settings()
-        rel = img.url.removeprefix('/uploads/')
-        file_path = pathlib.Path(settings.upload_dir) / rel
-        if file_path.is_file():
-            file_path.unlink(missing_ok=True)
+    # Remove stored object from Supabase Storage or local uploads directory
+    try:
+        delete_image(img.url)
+    except StorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
 
     db.delete(img)
     db.commit()

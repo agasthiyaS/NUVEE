@@ -36,8 +36,9 @@ Backend (from `backend/`):
 ```powershell
 uvicorn app.main:app --reload --port 8000
 ```
-Frontend (from project root):
+Frontend (from `frontend/`):
 ```powershell
-npm run dev
+cd ../frontend
+npm run dev -- --port 5173
 ```
 Health check: `GET http://localhost:8000/api/v1/health`
