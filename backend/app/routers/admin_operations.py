@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -19,7 +20,13 @@ from app.schemas.order import (
     OrderOut,
     OrderStatusUpdateRequest,
 )
+from app.services.email_service import (
+    send_order_delivered_email,
+    send_order_shipped_email,
+)
+from app.services.sheets_service import update_order_status_in_google_sheets
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/v1/admin', tags=['Admin Operations'])
 
 
@@ -64,6 +71,7 @@ def update_order_status(
         select(Order)
         .options(selectinload(Order.items), selectinload(Order.user))
         .where(Order.id == order_id)
+        .with_for_update()
     )
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Order not found.')
@@ -107,7 +115,35 @@ def update_order_status(
     order.status = next_status
     db.commit()
     db.refresh(order)
-    return serialize_order(order)
+    order_out = serialize_order(order)
+
+    # Trigger customer email and Google Sheets status sync only after commit and only on genuine transition
+    if prev_status != next_status:
+        order_dict = order_out.model_dump()
+        try:
+            if next_status == 'Shipped':
+                send_order_shipped_email(order_dict)
+            elif next_status == 'Delivered':
+                send_order_delivered_email(order_dict)
+        except Exception as exc:
+            logger.warning(
+                'Order status email failed for %s (%s): %s',
+                order_out.order_number,
+                next_status,
+                type(exc).__name__,
+            )
+
+        try:
+            update_order_status_in_google_sheets(order_out.order_number, next_status)
+        except Exception as exc:
+            logger.warning(
+                'Google Sheets status sync failed for %s (%s): %s',
+                order_out.order_number,
+                next_status,
+                type(exc).__name__,
+            )
+
+    return order_out
 
 
 # ---------------- Customers ----------------

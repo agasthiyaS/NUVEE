@@ -154,11 +154,12 @@ export function CheckoutPage() {
           Thank You, {confirmedOrder.customerName}
         </h1>
         <p className="mt-3 text-sm text-cream/75">
-          Your order{' '}
+          Order confirmation successful. Your order{' '}
           <span className="font-medium text-cream">
             {confirmedOrder.orderNumber}
           </span>{' '}
-          has been saved and is being prepared at our atelier.
+          has been saved and is being prepared at our atelier. You can track its
+          status anytime from My Orders.
         </p>
 
         <div className="mt-8 border border-cream/20 bg-chocolate/70 p-6 text-left text-sm space-y-3">

@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import date
 from uuid import UUID
@@ -24,6 +25,13 @@ from app.schemas.order import (
     ProfileUpdateRequest,
     ShippingAddressInput,
 )
+from app.services.email_service import (
+    send_admin_order_notification_email,
+    send_order_confirmation_email,
+)
+from app.services.sheets_service import record_order_in_google_sheets
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix='/api/v1', tags=['Customer Account, Cart & Orders'])
 
@@ -432,7 +440,26 @@ def place_order(
         .options(selectinload(Order.items), selectinload(Order.user))
         .where(Order.id == order.id)
     )
-    return serialize_order(created)
+    order_out = serialize_order(created)
+    order_dict = order_out.model_dump()
+
+    # Post-commit notifications: failures must never roll back a committed order
+    try:
+        send_order_confirmation_email(order_dict)
+    except Exception as exc:
+        logger.warning('Customer order email failed for %s: %s', order_out.order_number, type(exc).__name__)
+
+    try:
+        send_admin_order_notification_email(order_dict)
+    except Exception as exc:
+        logger.warning('Admin order email failed for %s: %s', order_out.order_number, type(exc).__name__)
+
+    try:
+        record_order_in_google_sheets(order_dict)
+    except Exception as exc:
+        logger.warning('Google Sheets sync failed for %s: %s', order_out.order_number, type(exc).__name__)
+
+    return order_out
 
 
 @router.get('/orders/my', response_model=list[OrderOut])

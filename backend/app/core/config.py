@@ -18,11 +18,34 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ''
     supabase_storage_bucket: str = 'nuvee-product-images'
 
+    # Gmail SMTP email notifications
+    smtp_host: str = 'smtp.gmail.com'
+    smtp_port: int = 587
+    smtp_username: str = ''
+    smtp_password: str = ''
+    smtp_from_email: str = ''
+    smtp_from_name: str = 'NUVEE'
+    admin_notification_email: str = ''
+
+    # Registration OTP settings
+    otp_secret_key: str = ''
+    otp_expire_minutes: int = 5
+    otp_resend_cooldown_seconds: int = 60
+    otp_max_attempts: int = 5
+
+    # Google Apps Script / Google Sheets integration
+    google_sheets_webhook_url: str = ''
+    google_sheets_shared_secret: str = ''
+
     model_config = SettingsConfigDict(
         env_file='.env',
         env_file_encoding='utf-8',
         extra='ignore',
     )
+
+    @property
+    def effective_otp_secret(self) -> str:
+        return (self.otp_secret_key or self.jwt_secret_key).strip()
 
     @field_validator('supabase_url', mode='before')
     @classmethod

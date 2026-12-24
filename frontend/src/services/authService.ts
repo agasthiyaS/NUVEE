@@ -16,6 +16,13 @@ interface ApiAuthResponse {
   user: ApiUserResponse;
 }
 
+export interface OTPRequestResponse {
+  detail: string;
+  email: string;
+  expires_in_seconds: number;
+  resend_cooldown_seconds: number;
+}
+
 function mapApiUser(apiUser: ApiUserResponse): User {
   return {
     id: apiUser.id,
@@ -39,12 +46,12 @@ export async function loginCustomer(
   return { user: mapApiUser(res.user), token: res.access_token };
 }
 
-export async function registerCustomerAccount(
+export async function requestRegistrationOtp(
   name: string,
   email: string,
   password: string
-): Promise<{ user: User; token: string }> {
-  const res = await apiRequest<ApiAuthResponse>('/auth/register', {
+): Promise<OTPRequestResponse> {
+  return apiRequest<OTPRequestResponse>('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
       name: name.trim(),
@@ -52,7 +59,29 @@ export async function registerCustomerAccount(
       password,
     }),
   });
+}
+
+export async function verifyRegistrationOtp(
+  email: string,
+  otp: string
+): Promise<{ user: User; token: string }> {
+  const res = await apiRequest<ApiAuthResponse>('/auth/register/verify-otp', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: email.trim().toLowerCase(),
+      otp: otp.trim(),
+    }),
+  });
   return { user: mapApiUser(res.user), token: res.access_token };
+}
+
+export async function resendRegistrationOtp(
+  email: string
+): Promise<OTPRequestResponse> {
+  return apiRequest<OTPRequestResponse>('/auth/register/resend-otp', {
+    method: 'POST',
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
 }
 
 export async function loginAdmin(

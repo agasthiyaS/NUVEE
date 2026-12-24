@@ -33,5 +33,31 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         value: nuvee-product-images
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: SMTP_FROM_NAME
+        value: NUVEE
+      - key: ADMIN_NOTIFICATION_EMAIL
+        sync: false
+      - key: OTP_SECRET_KEY
+        generateValue: true
+      - key: OTP_EXPIRE_MINUTES
+        value: "5"
+      - key: OTP_RESEND_COOLDOWN_SECONDS
+        value: "60"
+      - key: OTP_MAX_ATTEMPTS
+        value: "5"
+      - key: GOOGLE_SHEETS_WEBHOOK_URL
+        sync: false
+      - key: GOOGLE_SHEETS_SHARED_SECRET
+        sync: false
       - key: PYTHON_VERSION
         value: "3.12.7"
