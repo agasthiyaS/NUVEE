@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 import logging
-import smtplib
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials
 import jwt
@@ -29,7 +28,7 @@ from app.schemas.auth import (
     UserResponse,
     VerifyOTPRequest,
 )
-from app.services.email_service import send_registration_otp_email
+from app.services.email_service import EmailDeliveryError, send_registration_otp_email
 from app.services.otp_service import as_utc, generate_otp_code, hash_otp_code, verify_otp_code
 
 logger = logging.getLogger(__name__)
@@ -60,7 +59,7 @@ def _send_otp_or_503(
             expire_minutes=settings.otp_expire_minutes,
             settings=settings,
         )
-    except (smtplib.SMTPException, OSError) as exc:
+    except (EmailDeliveryError, OSError) as exc:
         logger.error('Failed to send registration OTP email: %s', type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -68,7 +67,7 @@ def _send_otp_or_503(
         ) from exc
 
     if not sent:
-        logger.error('Registration OTP email was not sent because SMTP is not configured.')
+        logger.error('Registration OTP email was not sent because email delivery is not configured.')
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail='Verification email service is temporarily unavailable. Please try again shortly.',

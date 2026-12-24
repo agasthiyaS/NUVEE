@@ -129,13 +129,12 @@ def test_otp_expiry_attempts_cooldown_replay_and_storage(monkeypatch):
             db.commit()
 
 
-def test_email_service_smtp_dispatch(monkeypatch):
-    sent_messages = []
+def test_email_service_resend_dispatch_and_errors(monkeypatch):
+    sent_requests: list[tuple[str, dict, dict]] = []
 
-    class FakeSMTP:
-        def __init__(self, host, port, timeout=15):
-            self.host = host
-            self.port = port
+    class FakeResendClient:
+        def __init__(self, timeout=15.0):
+            self.timeout = timeout
 
         def __enter__(self):
             return self
@@ -143,34 +142,27 @@ def test_email_service_smtp_dispatch(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def ehlo(self):
-            pass
+        def post(self, url, json=None, headers=None):
+            sent_requests.append((url, json, headers))
+            return httpx.Response(200, json={'id': 'email_test_123'})
 
-        def starttls(self):
-            pass
-
-        def login(self, username, password):
-            pass
-
-        def send_message(self, msg):
-            sent_messages.append(msg)
-
-    monkeypatch.setattr(email_service.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
 
     cfg = Settings(
-        smtp_host='smtp.gmail.com',
-        smtp_port=587,
-        smtp_username='nuvee-test@gmail.com',
-        smtp_password='fake-app-password',
-        smtp_from_email='nuvee-test@gmail.com',
-        smtp_from_name='NUVEE',
+        resend_api_key='re_test_fake_key_000',
+        resend_from_email='onboarding@resend.dev',
+        resend_from_name='NUVEE',
         admin_notification_email='admin@nuvee.test',
     )
 
     assert email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=cfg) is True
-    assert len(sent_messages) == 1
-    assert '482910' in sent_messages[0].as_string()
-    assert sent_messages[0]['To'] == 'cust@test.com'
+    assert len(sent_requests) == 1
+    assert sent_requests[0][0] == 'https://api.resend.com/emails'
+    assert sent_requests[0][2]['Authorization'] == 'Bearer re_test_fake_key_000'
+    assert sent_requests[0][1]['from'] == 'NUVEE <onboarding@resend.dev>'
+    assert sent_requests[0][1]['to'] == ['cust@test.com']
+    assert '482910' in sent_requests[0][1]['text']
+    assert '482910' in sent_requests[0][1]['html']
 
     sample_order = {
         'order_number': 'NUV-2026-1234',
@@ -187,9 +179,70 @@ def test_email_service_smtp_dispatch(monkeypatch):
     }
     assert email_service.send_order_confirmation_email(sample_order, settings=cfg) is True
     assert email_service.send_admin_order_notification_email(sample_order, settings=cfg) is True
-    assert len(sent_messages) == 3
-    assert sent_messages[1]['To'] == 'cust@test.com'
-    assert sent_messages[2]['To'] == 'admin@nuvee.test'
+    assert len(sent_requests) == 3
+    assert sent_requests[1][1]['to'] == ['cust@test.com']
+    assert sent_requests[2][1]['to'] == ['admin@nuvee.test']
+
+    # Unconfigured Resend returns False safely without calling network
+    empty_cfg = Settings(resend_api_key='', resend_from_email='')
+    assert email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=empty_cfg) is False
+
+    # 401 auth failure raises EmailDeliveryError without exposing API key
+    class AuthFailClient:
+        def __init__(self, timeout=15.0):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            return httpx.Response(401, json={'message': 'Invalid API key'})
+
+    monkeypatch.setattr(email_service.httpx, 'Client', AuthFailClient)
+    with pytest.raises(email_service.EmailDeliveryError) as exc_auth:
+        email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=cfg)
+    assert '401' in str(exc_auth.value)
+    assert 're_test_fake_key_000' not in str(exc_auth.value)
+
+    # 500 server error raises EmailDeliveryError
+    class ServerErrClient:
+        def __init__(self, timeout=15.0):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            return httpx.Response(500, json={'message': 'Internal error'})
+
+    monkeypatch.setattr(email_service.httpx, 'Client', ServerErrClient)
+    with pytest.raises(email_service.EmailDeliveryError) as exc_500:
+        email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=cfg)
+    assert '500' in str(exc_500.value)
+
+    # Timeout raises EmailDeliveryError
+    class TimeoutClient:
+        def __init__(self, timeout=15.0):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            raise httpx.ReadTimeout('timed out')
+
+    monkeypatch.setattr(email_service.httpx, 'Client', TimeoutClient)
+    with pytest.raises(email_service.EmailDeliveryError):
+        email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=cfg)
 
 
 def test_google_sheets_service_payload_dedupe_and_failure_safety(monkeypatch):
@@ -525,10 +578,10 @@ def test_google_sheets_status_sync_updates_existing_row_and_handles_failures(mon
 
 
 def test_html_email_escaping(monkeypatch):
-    sent_messages = []
+    sent_payloads = []
 
-    class FakeSMTP:
-        def __init__(self, host, port, timeout=15):
+    class FakeResendClient:
+        def __init__(self, timeout=15.0):
             pass
 
         def __enter__(self):
@@ -537,30 +590,19 @@ def test_html_email_escaping(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def ehlo(self):
-            pass
+        def post(self, url, json=None, headers=None):
+            sent_payloads.append(json)
+            return httpx.Response(200, json={'id': 'esc_1'})
 
-        def starttls(self):
-            pass
-
-        def login(self, username, password):
-            pass
-
-        def send_message(self, msg):
-            sent_messages.append(msg)
-
-    monkeypatch.setattr(email_service.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
     cfg = Settings(
-        smtp_host='smtp.gmail.com',
-        smtp_port=587,
-        smtp_username='nuvee-test@gmail.com',
-        smtp_password='fake-app-password',
-        smtp_from_email='nuvee-test@gmail.com',
-        smtp_from_name='NUVEE',
+        resend_api_key='re_test_fake_key_000',
+        resend_from_email='onboarding@resend.dev',
+        resend_from_name='NUVEE',
     )
 
     email_service.send_registration_otp_email('xss@test.com', '<script>alert(1)</script>', '123456', settings=cfg)
-    otp_html = sent_messages[0].get_body(preferencelist=('html',)).get_content()
+    otp_html = sent_payloads[0]['html']
     assert '<script>' not in otp_html
     assert '&lt;script&gt;alert(1)&lt;/script&gt;' in otp_html
 
@@ -578,7 +620,7 @@ def test_html_email_escaping(monkeypatch):
         'shipping_address': {'full_name': 'Aria', 'phone': '555', 'street': '<script>bad</script>', 'city': 'NYC', 'state': 'NY', 'postal_code': '10012', 'country': 'USA'},
     }
     email_service.send_order_confirmation_email(xss_order, settings=cfg)
-    ord_html = sent_messages[1].get_body(preferencelist=('html',)).get_content()
+    ord_html = sent_payloads[1]['html']
     assert '<script>' not in ord_html
     assert '<img src=x>' not in ord_html
     assert '&lt;img src=x&gt;' in ord_html
@@ -602,7 +644,7 @@ def test_smtp_unconfigured_or_failed_returns_503_without_cooldown(monkeypatch):
         with SessionLocal() as db:
             assert db.scalar(select(EmailOTPVerification).where(EmailOTPVerification.email == email)) is None
 
-        # Retry immediately after SMTP failure succeeds once SMTP works (no cooldown consumed)
+        # Retry immediately after unconfigured failure succeeds once Resend works (no cooldown consumed)
         monkeypatch.setattr(auth_router, 'send_registration_otp_email', lambda **kw: True)
         r2 = client.post(
             '/api/v1/auth/register',
@@ -610,13 +652,16 @@ def test_smtp_unconfigured_or_failed_returns_503_without_cooldown(monkeypatch):
         )
         assert r2.status_code == 202
 
-        # Expire cooldown, then simulate SMTP returning False on resend -> 503
+        # Expire cooldown, then simulate Resend raising EmailDeliveryError on resend -> 503
         with SessionLocal() as db:
             rec = db.scalar(select(EmailOTPVerification).where(EmailOTPVerification.email == email))
             rec.last_sent_at = datetime.now(timezone.utc) - timedelta(seconds=65)
             db.commit()
 
-        monkeypatch.setattr(auth_router, 'send_registration_otp_email', lambda **kw: False)
+        def raise_delivery_error(**kw):
+            raise email_service.EmailDeliveryError('Email service returned HTTP 500.')
+
+        monkeypatch.setattr(auth_router, 'send_registration_otp_email', raise_delivery_error)
         r3 = client.post('/api/v1/auth/register/resend-otp', json={'email': email})
         assert r3.status_code == 503
 
@@ -695,10 +740,10 @@ def test_register_integrity_error_returns_409(monkeypatch):
 
 
 def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
-    sent_messages = []
+    sent_payloads = []
 
-    class FakeSMTP:
-        def __init__(self, host, port, timeout=15):
+    class FakeResendClient:
+        def __init__(self, timeout=15.0):
             pass
 
         def __enter__(self):
@@ -707,26 +752,15 @@ def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def ehlo(self):
-            pass
+        def post(self, url, json=None, headers=None):
+            sent_payloads.append(json)
+            return httpx.Response(200, json={'id': 'life_1'})
 
-        def starttls(self):
-            pass
-
-        def login(self, username, password):
-            pass
-
-        def send_message(self, msg):
-            sent_messages.append(msg)
-
-    monkeypatch.setattr(email_service.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
     cfg = Settings(
-        smtp_host='smtp.gmail.com',
-        smtp_port=587,
-        smtp_username='nuvee-test@gmail.com',
-        smtp_password='fake-app-password',
-        smtp_from_email='nuvee-test@gmail.com',
-        smtp_from_name='NUVEE',
+        resend_api_key='re_test_fake_key_000',
+        resend_from_email='onboarding@resend.dev',
+        resend_from_name='NUVEE',
     )
 
     order_data = {
@@ -749,11 +783,11 @@ def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
     assert email_service.send_order_confirmation_email(order_data, settings=cfg) is True
     assert email_service.send_order_shipped_email(order_data, settings=cfg) is True
     assert email_service.send_order_delivered_email(order_data, settings=cfg) is True
-    assert len(sent_messages) == 3
+    assert len(sent_payloads) == 3
 
-    conf_html = sent_messages[0].get_body(preferencelist=('html',)).get_content()
-    ship_html = sent_messages[1].get_body(preferencelist=('html',)).get_content()
-    deliv_html = sent_messages[2].get_body(preferencelist=('html',)).get_content()
+    conf_html = sent_payloads[0]['html']
+    ship_html = sent_payloads[1]['html']
+    deliv_html = sent_payloads[2]['html']
 
     # Confirmation includes order ID, date, total, brand palette
     assert 'NUV-2026-LIFE' in conf_html
@@ -769,10 +803,10 @@ def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
 
 
 def test_order_confirmation_line_item_subtotals(monkeypatch):
-    sent_messages = []
+    sent_payloads = []
 
-    class FakeSMTP:
-        def __init__(self, host, port, timeout=15):
+    class FakeResendClient:
+        def __init__(self, timeout=15.0):
             pass
 
         def __enter__(self):
@@ -781,26 +815,15 @@ def test_order_confirmation_line_item_subtotals(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def ehlo(self):
-            pass
+        def post(self, url, json=None, headers=None):
+            sent_payloads.append(json)
+            return httpx.Response(200, json={'id': 'subt_1'})
 
-        def starttls(self):
-            pass
-
-        def login(self, username, password):
-            pass
-
-        def send_message(self, msg):
-            sent_messages.append(msg)
-
-    monkeypatch.setattr(email_service.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
     cfg = Settings(
-        smtp_host='smtp.gmail.com',
-        smtp_port=587,
-        smtp_username='nuvee-test@gmail.com',
-        smtp_password='fake-app-password',
-        smtp_from_email='nuvee-test@gmail.com',
-        smtp_from_name='NUVEE',
+        resend_api_key='re_test_fake_key_000',
+        resend_from_email='onboarding@resend.dev',
+        resend_from_name='NUVEE',
     )
 
     order_data = {
@@ -822,8 +845,8 @@ def test_order_confirmation_line_item_subtotals(monkeypatch):
     }
 
     assert email_service.send_order_confirmation_email(order_data, settings=cfg) is True
-    plain = sent_messages[0].get_body(preferencelist=('plain',)).get_content()
-    html_out = sent_messages[0].get_body(preferencelist=('html',)).get_content()
+    plain = sent_payloads[0]['text']
+    html_out = sent_payloads[0]['html']
 
     # Plain-text line-item calculations & grand total
     assert '$185.00 × 2 = $370.00' in plain

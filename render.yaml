@@ -33,17 +33,11 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         value: nuvee-product-images
-      - key: SMTP_HOST
-        value: smtp.gmail.com
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USERNAME
+      - key: RESEND_API_KEY
         sync: false
-      - key: SMTP_PASSWORD
+      - key: RESEND_FROM_EMAIL
         sync: false
-      - key: SMTP_FROM_EMAIL
-        sync: false
-      - key: SMTP_FROM_NAME
+      - key: RESEND_FROM_NAME
         value: NUVEE
       - key: ADMIN_NOTIFICATION_EMAIL
         sync: false

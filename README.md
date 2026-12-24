@@ -64,6 +64,13 @@ npm run dev -- --port 5173
   - `SUPABASE_URL` — Your Supabase project URL (`https://<project-ref>.supabase.co`)
   - `SUPABASE_SERVICE_ROLE_KEY` — Backend-only Supabase service role key (never expose in `frontend/`)
   - `SUPABASE_STORAGE_BUCKET` — `nuvee-product-images`
+  - `RESEND_API_KEY` — Resend API key for HTTPS email delivery (Render Free blocks outbound SMTP ports 25/465/587)
+  - `RESEND_FROM_EMAIL` — Verified Resend sender address (e.g. `orders@yourdomain.com` or `onboarding@resend.dev` for testing)
+  - `RESEND_FROM_NAME` — `NUVEE`
+  - `ADMIN_NOTIFICATION_EMAIL` — Admin email address for new-order notifications
+  - `OTP_SECRET_KEY` — Strong random secret for HMAC-SHA256 OTP hashing (auto-generated in `render.yaml`)
+  - `GOOGLE_SHEETS_WEBHOOK_URL` — Deployed Google Apps Script Web App URL
+  - `GOOGLE_SHEETS_SHARED_SECRET` — Shared secret matching `NUVEE_WEBHOOK_SECRET` in Apps Script Properties
 
 ### Frontend — Vercel
 - Import the repository in Vercel with **Root Directory** set to `frontend`.

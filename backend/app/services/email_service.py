@@ -1,20 +1,38 @@
-"""Gmail SMTP email service for OTP verification and order lifecycle notifications.
+"""Resend HTTPS Email API service for OTP verification and order lifecycle notifications.
 
-Never logs OTP codes, passwords, customer emails/PII, or SMTP credentials.
+Uses HTTPS (port 443) via httpx so email delivery works reliably on Render Free
+where outbound SMTP ports (25, 465, 587) are blocked.
+
+Never logs API keys, OTP codes, passwords, customer emails/PII, or response bodies.
 """
 
 from decimal import Decimal, ROUND_HALF_UP
 import html
 import logging
-import smtplib
-from email.message import EmailMessage
+
+import httpx
 
 from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
+RESEND_EMAILS_ENDPOINT = 'https://api.resend.com/emails'
+RESEND_TIMEOUT_SECONDS = 15.0
 
-def _send_smtp_email(
+
+class EmailDeliveryError(RuntimeError):
+    """Raised when the Resend HTTPS API rejects or fails to process an email request."""
+
+
+def _format_from_header(cfg: Settings) -> str:
+    from_addr = (cfg.resend_from_email or '').strip()
+    if '<' in from_addr and '>' in from_addr:
+        return from_addr
+    from_name = (cfg.resend_from_name or cfg.smtp_from_name or 'NUVEE').strip()
+    return f'{from_name} <{from_addr}>' if from_name else from_addr
+
+
+def _send_resend_email(
     to_email: str,
     subject: str,
     plain_body: str,
@@ -22,27 +40,45 @@ def _send_smtp_email(
     settings: Settings | None = None,
 ) -> bool:
     cfg = settings or get_settings()
-    if not (cfg.smtp_host and cfg.smtp_username and cfg.smtp_password):
-        logger.warning('SMTP is not configured; skipping email dispatch (subject: %s).', subject)
+    api_key = (cfg.resend_api_key or '').strip()
+    from_addr = (cfg.resend_from_email or '').strip()
+
+    if not api_key or not from_addr:
+        logger.warning('Resend email API is not configured; skipping email dispatch (subject: %s).', subject)
         return False
 
-    from_addr = (cfg.smtp_from_email or cfg.smtp_username).strip()
-    from_header = f'{cfg.smtp_from_name} <{from_addr}>' if cfg.smtp_from_name else from_addr
-
-    msg = EmailMessage()
-    msg['Subject'] = subject
-    msg['From'] = from_header
-    msg['To'] = to_email
-    msg.set_content(plain_body)
+    payload: dict = {
+        'from': _format_from_header(cfg),
+        'to': [to_email],
+        'subject': subject,
+        'text': plain_body,
+    }
     if html_body:
-        msg.add_alternative(html_body, subtype='html')
+        payload['html'] = html_body
 
-    with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
-        server.ehlo()
-        server.starttls()
-        server.ehlo()
-        server.login(cfg.smtp_username, cfg.smtp_password)
-        server.send_message(msg)
+    headers = {
+        'Authorization': f'Bearer {api_key}',
+        'Content-Type': 'application/json',
+    }
+
+    try:
+        with httpx.Client(timeout=RESEND_TIMEOUT_SECONDS) as client:
+            response = client.post(RESEND_EMAILS_ENDPOINT, json=payload, headers=headers)
+    except httpx.TimeoutException as exc:
+        logger.error('Resend API request timed out (subject: %s).', subject)
+        raise EmailDeliveryError('Email service request timed out.') from exc
+    except httpx.HTTPError as exc:
+        logger.error('Resend API network error (%s; subject: %s).', type(exc).__name__, subject)
+        raise EmailDeliveryError('Unable to connect to email service.') from exc
+
+    if response.status_code not in (200, 201, 202):
+        logger.error(
+            'Resend API rejected email (HTTP %s; subject: %s).',
+            response.status_code,
+            subject,
+        )
+        raise EmailDeliveryError(f'Email service returned HTTP {response.status_code}.')
+
     return True
 
 
@@ -139,7 +175,7 @@ def send_registration_otp_email(
         If you did not request this, you may safely ignore this email.
       </p>
     """
-    return _send_smtp_email(
+    return _send_resend_email(
         to_email,
         subject,
         plain_body,
@@ -239,7 +275,7 @@ def send_order_confirmation_email(
         <strong>Shipping Address:</strong> {safe_addr_summary}
       </p>
     """
-    return _send_smtp_email(
+    return _send_resend_email(
         to_email,
         subject,
         plain_body,
@@ -309,7 +345,7 @@ def send_order_shipped_email(
         {_format_order_items_html(items)}
       </table>
     """
-    return _send_smtp_email(
+    return _send_resend_email(
         to_email,
         subject,
         plain_body,
@@ -354,7 +390,7 @@ def send_order_delivered_email(
         {_format_order_items_html(items)}
       </table>
     """
-    return _send_smtp_email(
+    return _send_resend_email(
         to_email,
         subject,
         plain_body,
@@ -392,4 +428,4 @@ def send_admin_order_notification_email(
         f'{addr.get("full_name", "")}, {addr.get("street", "")}, '
         f'{addr.get("city", "")}, {addr.get("state", "")} {addr.get("postal_code", "")}, {addr.get("country", "")}\n'
     )
-    return _send_smtp_email(admin_email, subject, plain_body, settings=cfg)
+    return _send_resend_email(admin_email, subject, plain_body, settings=cfg)
