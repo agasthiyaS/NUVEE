@@ -18,13 +18,13 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ''
     supabase_storage_bucket: str = 'nuvee-product-images'
 
-    # Resend HTTPS Email API (production & Render-friendly email delivery)
-    resend_api_key: str = ''
-    resend_from_email: str = ''
-    resend_from_name: str = 'NUVEE'
+    # Brevo Transactional Email HTTPS API (works on Render Free)
+    brevo_api_key: str = ''
+    brevo_from_email: str = ''
+    brevo_from_name: str = 'NUVEE'
     admin_notification_email: str = ''
 
-    # Legacy Gmail SMTP settings (retained only for reference; delivery uses Resend HTTPS API)
+    # Legacy Gmail SMTP settings (retained only for reference; delivery uses Brevo HTTPS API)
     smtp_host: str = 'smtp.gmail.com'
     smtp_port: int = 587
     smtp_username: str = ''

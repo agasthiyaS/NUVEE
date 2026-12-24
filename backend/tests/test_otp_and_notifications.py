@@ -129,10 +129,10 @@ def test_otp_expiry_attempts_cooldown_replay_and_storage(monkeypatch):
             db.commit()
 
 
-def test_email_service_resend_dispatch_and_errors(monkeypatch):
+def test_email_service_brevo_dispatch_and_errors(monkeypatch):
     sent_requests: list[tuple[str, dict, dict]] = []
 
-    class FakeResendClient:
+    class FakeBrevoClient:
         def __init__(self, timeout=15.0):
             self.timeout = timeout
 
@@ -144,25 +144,26 @@ def test_email_service_resend_dispatch_and_errors(monkeypatch):
 
         def post(self, url, json=None, headers=None):
             sent_requests.append((url, json, headers))
-            return httpx.Response(200, json={'id': 'email_test_123'})
+            return httpx.Response(201, json={'messageId': '<msg_test_123@brevo>'})
 
-    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeBrevoClient)
 
     cfg = Settings(
-        resend_api_key='re_test_fake_key_000',
-        resend_from_email='onboarding@resend.dev',
-        resend_from_name='NUVEE',
+        brevo_api_key='xkeysib-test-fake-key-000',
+        brevo_from_email='admim.nuvee@gmail.com',
+        brevo_from_name='NUVEE',
         admin_notification_email='admin@nuvee.test',
     )
 
     assert email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=cfg) is True
     assert len(sent_requests) == 1
-    assert sent_requests[0][0] == 'https://api.resend.com/emails'
-    assert sent_requests[0][2]['Authorization'] == 'Bearer re_test_fake_key_000'
-    assert sent_requests[0][1]['from'] == 'NUVEE <onboarding@resend.dev>'
-    assert sent_requests[0][1]['to'] == ['cust@test.com']
-    assert '482910' in sent_requests[0][1]['text']
-    assert '482910' in sent_requests[0][1]['html']
+    assert sent_requests[0][0] == 'https://api.brevo.com/v3/smtp/email'
+    assert sent_requests[0][2]['api-key'] == 'xkeysib-test-fake-key-000'
+    assert sent_requests[0][2]['Content-Type'] == 'application/json'
+    assert sent_requests[0][1]['sender'] == {'name': 'NUVEE', 'email': 'admim.nuvee@gmail.com'}
+    assert sent_requests[0][1]['to'] == [{'email': 'cust@test.com'}]
+    assert '482910' in sent_requests[0][1]['textContent']
+    assert '482910' in sent_requests[0][1]['htmlContent']
 
     sample_order = {
         'order_number': 'NUV-2026-1234',
@@ -180,11 +181,11 @@ def test_email_service_resend_dispatch_and_errors(monkeypatch):
     assert email_service.send_order_confirmation_email(sample_order, settings=cfg) is True
     assert email_service.send_admin_order_notification_email(sample_order, settings=cfg) is True
     assert len(sent_requests) == 3
-    assert sent_requests[1][1]['to'] == ['cust@test.com']
-    assert sent_requests[2][1]['to'] == ['admin@nuvee.test']
+    assert sent_requests[1][1]['to'] == [{'email': 'cust@test.com'}]
+    assert sent_requests[2][1]['to'] == [{'email': 'admin@nuvee.test'}]
 
-    # Unconfigured Resend returns False safely without calling network
-    empty_cfg = Settings(resend_api_key='', resend_from_email='')
+    # Unconfigured Brevo returns False safely without calling network
+    empty_cfg = Settings(brevo_api_key='', brevo_from_email='')
     assert email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=empty_cfg) is False
 
     # 401 auth failure raises EmailDeliveryError without exposing API key
@@ -199,13 +200,13 @@ def test_email_service_resend_dispatch_and_errors(monkeypatch):
             return False
 
         def post(self, url, json=None, headers=None):
-            return httpx.Response(401, json={'message': 'Invalid API key'})
+            return httpx.Response(401, json={'message': 'Key not found'})
 
     monkeypatch.setattr(email_service.httpx, 'Client', AuthFailClient)
     with pytest.raises(email_service.EmailDeliveryError) as exc_auth:
         email_service.send_registration_otp_email('cust@test.com', 'Aria', '482910', settings=cfg)
     assert '401' in str(exc_auth.value)
-    assert 're_test_fake_key_000' not in str(exc_auth.value)
+    assert 'xkeysib-test-fake-key-000' not in str(exc_auth.value)
 
     # 500 server error raises EmailDeliveryError
     class ServerErrClient:
@@ -580,7 +581,7 @@ def test_google_sheets_status_sync_updates_existing_row_and_handles_failures(mon
 def test_html_email_escaping(monkeypatch):
     sent_payloads = []
 
-    class FakeResendClient:
+    class FakeBrevoClient:
         def __init__(self, timeout=15.0):
             pass
 
@@ -592,17 +593,17 @@ def test_html_email_escaping(monkeypatch):
 
         def post(self, url, json=None, headers=None):
             sent_payloads.append(json)
-            return httpx.Response(200, json={'id': 'esc_1'})
+            return httpx.Response(201, json={'messageId': 'esc_1'})
 
-    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeBrevoClient)
     cfg = Settings(
-        resend_api_key='re_test_fake_key_000',
-        resend_from_email='onboarding@resend.dev',
-        resend_from_name='NUVEE',
+        brevo_api_key='xkeysib-test-fake-key-000',
+        brevo_from_email='admim.nuvee@gmail.com',
+        brevo_from_name='NUVEE',
     )
 
     email_service.send_registration_otp_email('xss@test.com', '<script>alert(1)</script>', '123456', settings=cfg)
-    otp_html = sent_payloads[0]['html']
+    otp_html = sent_payloads[0]['htmlContent']
     assert '<script>' not in otp_html
     assert '&lt;script&gt;alert(1)&lt;/script&gt;' in otp_html
 
@@ -620,7 +621,7 @@ def test_html_email_escaping(monkeypatch):
         'shipping_address': {'full_name': 'Aria', 'phone': '555', 'street': '<script>bad</script>', 'city': 'NYC', 'state': 'NY', 'postal_code': '10012', 'country': 'USA'},
     }
     email_service.send_order_confirmation_email(xss_order, settings=cfg)
-    ord_html = sent_payloads[1]['html']
+    ord_html = sent_payloads[1]['htmlContent']
     assert '<script>' not in ord_html
     assert '<img src=x>' not in ord_html
     assert '&lt;img src=x&gt;' in ord_html
@@ -742,7 +743,7 @@ def test_register_integrity_error_returns_409(monkeypatch):
 def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
     sent_payloads = []
 
-    class FakeResendClient:
+    class FakeBrevoClient:
         def __init__(self, timeout=15.0):
             pass
 
@@ -754,13 +755,13 @@ def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
 
         def post(self, url, json=None, headers=None):
             sent_payloads.append(json)
-            return httpx.Response(200, json={'id': 'life_1'})
+            return httpx.Response(201, json={'messageId': 'life_1'})
 
-    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeBrevoClient)
     cfg = Settings(
-        resend_api_key='re_test_fake_key_000',
-        resend_from_email='onboarding@resend.dev',
-        resend_from_name='NUVEE',
+        brevo_api_key='xkeysib-test-fake-key-000',
+        brevo_from_email='admim.nuvee@gmail.com',
+        brevo_from_name='NUVEE',
     )
 
     order_data = {
@@ -785,9 +786,9 @@ def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
     assert email_service.send_order_delivered_email(order_data, settings=cfg) is True
     assert len(sent_payloads) == 3
 
-    conf_html = sent_payloads[0]['html']
-    ship_html = sent_payloads[1]['html']
-    deliv_html = sent_payloads[2]['html']
+    conf_html = sent_payloads[0]['htmlContent']
+    ship_html = sent_payloads[1]['htmlContent']
+    deliv_html = sent_payloads[2]['htmlContent']
 
     # Confirmation includes order ID, date, total, brand palette
     assert 'NUV-2026-LIFE' in conf_html
@@ -805,7 +806,7 @@ def test_order_lifecycle_email_templates_and_escaping(monkeypatch):
 def test_order_confirmation_line_item_subtotals(monkeypatch):
     sent_payloads = []
 
-    class FakeResendClient:
+    class FakeBrevoClient:
         def __init__(self, timeout=15.0):
             pass
 
@@ -817,13 +818,13 @@ def test_order_confirmation_line_item_subtotals(monkeypatch):
 
         def post(self, url, json=None, headers=None):
             sent_payloads.append(json)
-            return httpx.Response(200, json={'id': 'subt_1'})
+            return httpx.Response(201, json={'messageId': 'subt_1'})
 
-    monkeypatch.setattr(email_service.httpx, 'Client', FakeResendClient)
+    monkeypatch.setattr(email_service.httpx, 'Client', FakeBrevoClient)
     cfg = Settings(
-        resend_api_key='re_test_fake_key_000',
-        resend_from_email='onboarding@resend.dev',
-        resend_from_name='NUVEE',
+        brevo_api_key='xkeysib-test-fake-key-000',
+        brevo_from_email='admim.nuvee@gmail.com',
+        brevo_from_name='NUVEE',
     )
 
     order_data = {
@@ -845,8 +846,8 @@ def test_order_confirmation_line_item_subtotals(monkeypatch):
     }
 
     assert email_service.send_order_confirmation_email(order_data, settings=cfg) is True
-    plain = sent_payloads[0]['text']
-    html_out = sent_payloads[0]['html']
+    plain = sent_payloads[0]['textContent']
+    html_out = sent_payloads[0]['htmlContent']
 
     # Plain-text line-item calculations & grand total
     assert '$185.00 × 2 = $370.00' in plain

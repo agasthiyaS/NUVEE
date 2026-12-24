@@ -1,4 +1,4 @@
-"""Resend HTTPS Email API service for OTP verification and order lifecycle notifications.
+"""Brevo Transactional Email HTTPS API service for OTP verification and order lifecycle notifications.
 
 Uses HTTPS (port 443) via httpx so email delivery works reliably on Render Free
 where outbound SMTP ports (25, 465, 587) are blocked.
@@ -16,23 +16,15 @@ from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-RESEND_EMAILS_ENDPOINT = 'https://api.resend.com/emails'
-RESEND_TIMEOUT_SECONDS = 15.0
+BREVO_EMAILS_ENDPOINT = 'https://api.brevo.com/v3/smtp/email'
+BREVO_TIMEOUT_SECONDS = 15.0
 
 
 class EmailDeliveryError(RuntimeError):
-    """Raised when the Resend HTTPS API rejects or fails to process an email request."""
+    """Raised when the Brevo HTTPS API rejects or fails to process an email request."""
 
 
-def _format_from_header(cfg: Settings) -> str:
-    from_addr = (cfg.resend_from_email or '').strip()
-    if '<' in from_addr and '>' in from_addr:
-        return from_addr
-    from_name = (cfg.resend_from_name or cfg.smtp_from_name or 'NUVEE').strip()
-    return f'{from_name} <{from_addr}>' if from_name else from_addr
-
-
-def _send_resend_email(
+def _send_brevo_email(
     to_email: str,
     subject: str,
     plain_body: str,
@@ -40,40 +32,45 @@ def _send_resend_email(
     settings: Settings | None = None,
 ) -> bool:
     cfg = settings or get_settings()
-    api_key = (cfg.resend_api_key or '').strip()
-    from_addr = (cfg.resend_from_email or '').strip()
+    api_key = (cfg.brevo_api_key or '').strip()
+    from_addr = (cfg.brevo_from_email or '').strip()
+    from_name = (cfg.brevo_from_name or cfg.smtp_from_name or 'NUVEE').strip()
 
     if not api_key or not from_addr:
-        logger.warning('Resend email API is not configured; skipping email dispatch (subject: %s).', subject)
+        logger.warning('Brevo email API is not configured; skipping email dispatch (subject: %s).', subject)
         return False
 
     payload: dict = {
-        'from': _format_from_header(cfg),
-        'to': [to_email],
+        'sender': {
+            'name': from_name or 'NUVEE',
+            'email': from_addr,
+        },
+        'to': [{'email': to_email}],
         'subject': subject,
-        'text': plain_body,
+        'textContent': plain_body,
     }
     if html_body:
-        payload['html'] = html_body
+        payload['htmlContent'] = html_body
 
     headers = {
-        'Authorization': f'Bearer {api_key}',
+        'api-key': api_key,
         'Content-Type': 'application/json',
+        'Accept': 'application/json',
     }
 
     try:
-        with httpx.Client(timeout=RESEND_TIMEOUT_SECONDS) as client:
-            response = client.post(RESEND_EMAILS_ENDPOINT, json=payload, headers=headers)
+        with httpx.Client(timeout=BREVO_TIMEOUT_SECONDS) as client:
+            response = client.post(BREVO_EMAILS_ENDPOINT, json=payload, headers=headers)
     except httpx.TimeoutException as exc:
-        logger.error('Resend API request timed out (subject: %s).', subject)
+        logger.error('Brevo API request timed out (subject: %s).', subject)
         raise EmailDeliveryError('Email service request timed out.') from exc
     except httpx.HTTPError as exc:
-        logger.error('Resend API network error (%s; subject: %s).', type(exc).__name__, subject)
+        logger.error('Brevo API network error (%s; subject: %s).', type(exc).__name__, subject)
         raise EmailDeliveryError('Unable to connect to email service.') from exc
 
     if response.status_code not in (200, 201, 202):
         logger.error(
-            'Resend API rejected email (HTTP %s; subject: %s).',
+            'Brevo API rejected email (HTTP %s; subject: %s).',
             response.status_code,
             subject,
         )
@@ -175,7 +172,7 @@ def send_registration_otp_email(
         If you did not request this, you may safely ignore this email.
       </p>
     """
-    return _send_resend_email(
+    return _send_brevo_email(
         to_email,
         subject,
         plain_body,
@@ -275,7 +272,7 @@ def send_order_confirmation_email(
         <strong>Shipping Address:</strong> {safe_addr_summary}
       </p>
     """
-    return _send_resend_email(
+    return _send_brevo_email(
         to_email,
         subject,
         plain_body,
@@ -345,7 +342,7 @@ def send_order_shipped_email(
         {_format_order_items_html(items)}
       </table>
     """
-    return _send_resend_email(
+    return _send_brevo_email(
         to_email,
         subject,
         plain_body,
@@ -390,7 +387,7 @@ def send_order_delivered_email(
         {_format_order_items_html(items)}
       </table>
     """
-    return _send_resend_email(
+    return _send_brevo_email(
         to_email,
         subject,
         plain_body,
@@ -428,4 +425,4 @@ def send_admin_order_notification_email(
         f'{addr.get("full_name", "")}, {addr.get("street", "")}, '
         f'{addr.get("city", "")}, {addr.get("state", "")} {addr.get("postal_code", "")}, {addr.get("country", "")}\n'
     )
-    return _send_resend_email(admin_email, subject, plain_body, settings=cfg)
+    return _send_brevo_email(admin_email, subject, plain_body, settings=cfg)
